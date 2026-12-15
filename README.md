@@ -13,6 +13,9 @@ Booting **unmodified macOS 27.2.1 (`26B131`, `MacBookAir10,1`)** natively on a *
 Original Reddit thread:
 https://www.reddit.com/r/raspberry_pi/comments/1yjutu9/comment/19u5584574x6t
 
+Follow-up Reddit thread:
+https://www.reddit.com/r/raspberry_pi/comments/1ylis5h/mac_os_on_pi_5_reality_check/
+
 ## Install it on your own Raspberry Pi 5
 
 **You need:**
