@@ -2,7 +2,7 @@
 
 Booting **unmodified macOS 27.2.1 (`26B131`, `MacBookAir10,1`)** natively on a **4 GB Raspberry Pi 5** (Broadcom BCM2712, 4× Cortex-A76 ARMv8.2-A, 16 KB pages, 32 GB SD card) using **[tiann/iDroid](https://github.com/tiann/iDroid)** HLE (`ikernel`) + **Metal-over-Vulkan** (`reims-vgpu` + `metal2vulkan` + Mesa `llvmpipe` Vulkan 1.4), with both a **direct HDMI fullscreen KMS/DRM viewer** and a **Pointer Lock + USB HID web desktop**.
 
-![macOS 27.2.1 Desktop on Raspberry Pi 5](idroid-pi5/screenshots/macos27-tahoe-live.jpg)
+
 
 > **pimac** is a modified copy of [yrlmz14/MacOS-on-Raspberry-Pi](https://github.com/yrlmz14/MacOS-on-Raspberry-Pi) by Okan Yorulmaz, with a Wi-Fi password, a default password and a private IP address replaced by placeholders. It adds an installer for iDroid v0.8, touchscreen support, typing and real mouse clicks in the browser viewer, a fix that lets Safari load pages, and a start page with Wi-Fi settings. Everything below "Original project" describes the original.
 
