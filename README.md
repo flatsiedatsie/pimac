@@ -1,6 +1,10 @@
 # pimac: macOS 27 on a Raspberry Pi 5
 
+![Lower your expectations](https://github.com/flatsiedatsie/pimac/blob/main/pimac_slowness.gif?raw=true)
+
+
 Booting **unmodified macOS 27.2.1 (`26B131`, `MacBookAir10,1`)** natively on a **Raspberry Pi 5** (Broadcom BCM2712, 4× Cortex-A76 ARMv8.2-A, 16 KB pages, 32 GB SD card + SSD) using **[tiann/iDroid](https://github.com/tiann/iDroid)** HLE (`ikernel`) + **Metal-over-Vulkan** (`reims-vgpu` + `metal2vulkan` + Mesa `llvmpipe` Vulkan 1.4), with both a **direct HDMI fullscreen KMS/DRM viewer** and a **Pointer Lock + USB HID web desktop**.
+
 
 
 
