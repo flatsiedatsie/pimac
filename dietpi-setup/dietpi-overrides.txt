@@ -1,0 +1,10 @@
+AUTO_SETUP_AUTOMATED=1
+AUTO_SETUP_NET_HOSTNAME=pi5-xnu
+AUTO_SETUP_NET_WIFI_ENABLED=1
+AUTO_SETUP_NET_WIFI_COUNTRY_CODE=TR
+AUTO_SETUP_GLOBAL_PASSWORD=CHANGE-ME
+AUTO_SETUP_LOCALE=en_US.UTF-8
+AUTO_SETUP_TIMEZONE=Europe/Istanbul
+AUTO_SETUP_SSH_SERVER_INDEX=-2
+AUTO_SETUP_CUSTOM_SCRIPT_EXEC=1
+AUTO_SETUP_APT_INSTALLS=qemu-system-arm qemu-efi-aarch64 qemu-utils libvirt-daemon-system bridge-utils zram-tools vulkan-tools mesa-vulkan-drivers python3-pip python3-venv git tmux

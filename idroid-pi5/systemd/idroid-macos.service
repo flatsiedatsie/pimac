@@ -1,0 +1,15 @@
+[Unit]
+Description=macOS 27.2.1 (iDroid ikernel + GPU bridge + web viewer)
+After=network-online.target local-fs.target
+Wants=network-online.target
+RequiresMountsFor=/opt/idroid
+
+[Service]
+Type=forking
+ExecStart=/opt/idroid/start-macos.sh
+RemainAfterExit=yes
+LimitNOFILE=65536
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

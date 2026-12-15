@@ -1,0 +1,185 @@
+diff --git a/docker/fetch-firmware.py b/docker/fetch-firmware.py
+index 4244a8b..4f62e01 100644
+--- a/docker/fetch-firmware.py
++++ b/docker/fetch-firmware.py
+@@ -43,6 +43,21 @@ DEVICES = {
+             "141-08453-168.dmg.aea": 5033164800,
+         },
+     },
++    "MacBookAir10,1": {
++        "name": "MacBook Air M1 (macOS 27.2.1 / 26B131)",
++        "url": (
++            "https://updates.cdn-apple.com/2026FallFCS/"
++            "c202a724-db7e-4d56-917b-110aa0226507/"
++            "UniversalMac_27.2.1_26B131_Restore.ipsw"
++        ),
++        # None: compressed in the IPSW, size not pinned (the App cryptex is new since iDroid v0.6).
++        "members": {
++            "Firmware/all_flash/DeviceTree.j313ap.im4p": 43125,
++            "141-12233-179.dmg": None,
++            "141-12293-176.dmg.aea": 2415919104,
++            "141-12228-174.dmg.aea": 11274289152,
++        },
++    },
+ }
+ 
+ 
+@@ -144,7 +159,7 @@ def parse_zip_plan(url: str, expected_members: dict[str, int]) -> list[dict]:
+             ep += 4 + esz
+ 
+         if name in expected_members:
+-            if csize != expected_members[name] or method not in (0, 8):
++            if (expected_members[name] is not None and csize != expected_members[name]) or method not in (0, 8):
+                 raise RuntimeError(f"unexpected member metadata for {name}: csize={csize} method={method}")
+             plan.append(
+                 {
+diff --git a/kernel/isa_compat.cpp b/kernel/isa_compat.cpp
+index bf5dcc1..6437abb 100644
+--- a/kernel/isa_compat.cpp
++++ b/kernel/isa_compat.cpp
+@@ -24,7 +24,7 @@
+ namespace idroid::isa_compat {
+ namespace {
+ 
+-bool g_jscvt, g_address_pac, g_generic_pac, g_rcpc, g_sha3;
++bool g_jscvt, g_address_pac, g_generic_pac, g_rcpc, g_sha3, g_frintts;
+ std::atomic<bool> g_cntpct{false};
+ std::array<uint64_t, 2> g_generic_key;
+ 
+@@ -259,6 +259,86 @@ bool ldapr(mcontext_t& m, uint32_t insn) {
+   return true;
+ }
+ 
++// FEAT_FRINTTS, scalar: FRINT32Z, FRINT32X, FRINT64Z and FRINT64X round to an integral value that
++// fits a signed 32- or 64-bit integer; what does not fit (and a NaN) becomes the most negative one
++// and is an invalid operation. JavaScriptCore's optimizing compilers emit FRINT32Z with no check of
++// the processor, so every page's script ended on it where it is missing (Cortex-A76 and A55).
++template <typename U, int kMantissa, int kExpMax>
++void frintts_value(const fpsimd_context* fp, unsigned op, U bits, U* out, uint32_t* exception) {
++  constexpr int kBias = kExpMax >> 1;
++  constexpr U kSign = U{1} << (sizeof(U) * 8 - 1);
++  const int width = (op & 2) ? 64 : 32;
++  const U sign = bits & kSign;
++  const int exponent = static_cast<int>((bits >> kMantissa) & kExpMax);
++  const U fraction = bits & ((U{1} << kMantissa) - 1);
++  const U lowest = kSign | (static_cast<U>(kBias + width - 1) << kMantissa);
++  *exception = 0;
++  if (exponent == kExpMax) {
++    *exception = 1u;  // invalid
++    *out = lowest;
++    return;
++  }
++  if (exponent == 0) {
++    if (fraction && (fp->fpcr & (1u << 24))) {  // flushed to zero
++      *exception = 1u << 7;
++      *out = sign;
++      return;
++    }
++    if (!fraction) {
++      *out = bits;
++      return;
++    }
++  }
++  // 0: to nearest even, 1: up, 2: down, 3: toward zero
++  const unsigned mode = (op & 1) ? (fp->fpcr >> 22) & 3 : 3;
++  const int shift = exponent - kBias;
++  U result = bits;
++  if (shift < kMantissa) {
++    const U one = static_cast<U>(kBias) << kMantissa;
++    const bool away = (mode == 1 && !sign) || (mode == 2 && sign);
++    if (shift < 0) {
++      const U magnitude = bits & ~kSign;
++      const U half = static_cast<U>(kBias - 1) << kMantissa;
++      result = sign | ((away || (mode == 0 && magnitude > half)) ? one : 0);
++    } else {
++      const U unit = U{1} << (kMantissa - shift);
++      const U rest = bits & (unit - 1);
++      result = bits - rest;
++      // The unit's bit is the integer's lowest; for shift 0 that is the implied one (odd).
++      const bool odd = shift == 0 || (result & unit);
++      if (rest && (away || (mode == 0 && (rest > unit / 2 || (rest == unit / 2 && odd))))) result += unit;
++    }
++    if (result != bits) *exception = 1u << 4;  // inexact
++  }
++  const int result_shift = static_cast<int>((result >> kMantissa) & kExpMax) - kBias;
++  if (result_shift >= width - 1 && result != lowest) {
++    *exception = 1u;
++    result = lowest;
++  }
++  *out = result;
++}
++
++bool frintts(mcontext_t& m, uint32_t insn) {
++  auto* fp = fp_context(m);
++  if (!fp || (fp->fpcr & 3)) return false;  // Alternate FP modes (AH/FIZ).
++  const unsigned op = (insn >> 15) & 3;
++  const auto& source = fp->vregs[(insn >> 5) & 31];
++  uint32_t exception;
++  uint64_t value;
++  if (insn & (1u << 22)) {
++    frintts_value<uint64_t, 52, 0x7ff>(fp, op, static_cast<uint64_t>(source), &value, &exception);
++  } else {
++    uint32_t single;
++    frintts_value<uint32_t, 23, 0xff>(fp, op, static_cast<uint32_t>(source), &single, &exception);
++    value = single;
++  }
++  if (fp->fpcr & (exception << 8)) return false;  // Trapping FP exceptions.
++  fp->fpsr |= exception;
++  fp->vregs[insn & 31] = value;  // (the register's upper bits are cleared)
++  m.pc += 4;
++  return true;
++}
++
+ // FEAT_SHA3 (EOR3, BCAX, RAX1, XAR): Apple Silicon arm64e binaries (such as macOS
+ // Installer Progress and SecurityAgent) emit these without a runtime capability check,
+ // trapping with SIGILL on ARMv8.2-A CPUs like Cortex-A76/A55.
+@@ -305,13 +385,15 @@ void init() {
+   g_generic_pac = !(hwcap & HWCAP_PACG);
+   g_rcpc = !(hwcap & HWCAP_LRCPC);
+   g_sha3 = !(hwcap & HWCAP_SHA3);
++  g_frintts = !(getauxval(AT_HWCAP2) & HWCAP2_FRINT);
+   // (also where the processor has PACGA: the shared cache may ask for it all the same, see emulate())
+   if (getrandom(g_generic_key.data(), sizeof g_generic_key, 0) != sizeof g_generic_key)
+     fatal("cannot initialize software PACGA key");
+-  if (g_jscvt || g_address_pac || g_generic_pac || g_rcpc || g_sha3)
+-    ILOG(kLoad, "software ARM64 instructions:%s%s%s%s%s", g_jscvt ? " JSCVT" : "",
++  if (g_jscvt || g_address_pac || g_generic_pac || g_rcpc || g_sha3 || g_frintts)
++    ILOG(kLoad, "software ARM64 instructions:%s%s%s%s%s%s", g_jscvt ? " JSCVT" : "",
+          g_address_pac ? " address PAuth" : "", g_generic_pac ? " PACGA" : "",
+-         g_rcpc ? " RCpc" : "", g_sha3 ? " SHA3" : "");
++         g_rcpc ? " RCpc" : "", g_sha3 ? " SHA3" : "",
++         g_frintts ? " FRINTTS" : "");
+ }
+ 
+ // The host lets a guest read these counters only where its kernel enables them at EL0 (CNTKCTL_EL1),
+@@ -365,7 +447,9 @@ bool emulate(ucontext_t* uc) {
+   }
+   if (op == 0xd53be000u ||  // mrs xN, CNTFRQ_EL0
+       op == 0xd53be020u ||  // mrs xN, CNTPCT_EL0
+-      op == 0xd53be040u) {  // mrs xN, CNTVCT_EL0
++      op == 0xd53be040u ||  // mrs xN, CNTVCT_EL0
++      op == 0xd53be0a0u ||  // mrs xN, CNTPCTSS_EL0 (FEAT_ECV; absent on Cortex-A76)
++      op == 0xd53be0c0u) {  // mrs xN, CNTVCTSS_EL0
+     const unsigned rt = insn & 31;
+     if (rt != 31) m.regs[rt] = op == 0xd53be000u ? host_frequency() : host_counter();
+     m.pc += 4;
+@@ -375,6 +459,19 @@ bool emulate(ucontext_t* uc) {
+   // the shared cache alone (tools/fwprep/cache.go: Options.SoftPacga).
+   if ((insn & 0xffff8000u) == 0x8000u && m.pc >= vm::kSharedRegionBase && m.pc < vm::kAllocHint)
+     return generic_pac(m, (insn >> 10) & 31, (insn >> 5) & 31, insn & 31);
++  // Raspberry Pi 5 (Cortex-A76, ARMv8.2): SB -> NOP, MSR DIT -> NOP, MRS DIT -> 0.
++  if (insn == 0xd50330ffu || (insn & 0xfffff0ffu) == 0xd503405fu || (insn & 0xffffffe0u) == 0xd51b42a0u) {
++    m.pc += 4;
++    return true;
++  }
++  if ((insn & 0xffffffe0u) == 0xd53b42a0u) {
++    const unsigned rt = insn & 31;
++    if (rt != 31) m.regs[rt] = 0;
++    m.pc += 4;
++    return true;
++  }
++  if (g_frintts && (insn & 0xffbe7c00u) == 0x1e284000u)
++    return frintts(m, insn);
+   if (!g_jscvt && !g_address_pac && !g_generic_pac && !g_rcpc && !g_sha3) return false;
+   if (plain_forms::plain_form(insn, lacks()) && rewrite_page(m.pc)) return true;
+   if (g_jscvt && (insn & 0xfffffc00u) == 0x1e7e0000u)

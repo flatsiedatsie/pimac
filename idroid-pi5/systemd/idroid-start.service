@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=Start page for macOS on the Pi: welcome and Wi-Fi settings (127.0.0.1:8090)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/idroid/pi-start.py
+Restart=always
+RestartSec=3
+# The DHCP client it starts for a new network must outlive it
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

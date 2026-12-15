@@ -1,0 +1,62 @@
+--- a/kernel/bsd.cpp	2026-12-15 14:50:52.879360059 +0100
++++ b/kernel/bsd.cpp	2026-12-15 14:50:52.882174966 +0100
+@@ -2112,6 +2112,42 @@
+         // macOS xpcproxy sets up process responsibility here. Like call 87 this
+         // is a setter, not a query for an existing quarantine attribute.
+         if (call == 181) return Sys::ok();
++        // Which process is responsible for another: 180 asks by pid {pid, &pid, &unique id,
++        // &path size, path}, 182 by audit token {pid, pidversion, &audit token, &path size,
++        // path}. The sizes, the errors and the answers are those macOS gives. tccd refuses every
++        // permission of a process it gets no answer for. XNU names the process a tool was started
++        // for (a shell's terminal); here each process answers for itself, which never gives one
++        // process another's permissions.
++        if (call == 180 || call == 182) {
++          uint64_t q[5];
++          if (!copy_in(q, a[2], sizeof q)) return Sys::fail(d::EFAULT_);
++          const int32_t pid = static_cast<int32_t>(q[0]);
++          proc::Cred cr{};
++          char path[512];
++          if (pid <= 0 || (call == 182 && q[1] != 1 /* every process's pidversion */) ||
++              !proc::cred_of_pid(pid, &cr) || !proc::path_of(pid, path, sizeof path))
++            return Sys::fail(d::ESRCH_);
++          uint64_t size = 0;
++          const uint64_t need = strlen(path) + 1;
++          if (q[4]) {
++            if (!q[3] || !copy_in(&size, q[3], 8)) return Sys::fail(d::EFAULT_);
++            if (size < need) return Sys::fail(d::ENAMETOOLONG_);
++          }
++          if (call == 180) {
++            const uint64_t id = static_cast<uint64_t>(pid);  // its pid is its unique id
++            if ((q[1] && !copy_out(q[1], &id, 8)) || (q[2] && !copy_out(q[2], &id, 8)))
++              return Sys::fail(d::EFAULT_);
++          } else if (q[2]) {
++            const int32_t asid = proc::asid_of_pid(pid);
++            const int32_t token[8] = {audit_auid_of(asid), static_cast<int32_t>(cr.euid),
++                                      static_cast<int32_t>(cr.egid), static_cast<int32_t>(cr.ruid),
++                                      static_cast<int32_t>(cr.rgid), pid, asid, 1};
++            if (!copy_out(q[2], token, sizeof token)) return Sys::fail(d::EFAULT_);
++          }
++          if (q[4] && (!copy_out(q[4], path, need) || !copy_out(q[3], &need, 8)))
++            return Sys::fail(d::EFAULT_);
++          return Sys::ok();
++        }
+         return Sys::fail(d::ENOATTR_);     // no quarantine attribute on proc/file
+       }
+       ILOG(kMissing, "__mac_syscall %s %u", policy ? policy : "?", call);
+--- a/kernel/signals.cpp	2026-12-15 14:50:52.876417707 +0100
++++ b/kernel/signals.cpp	2026-12-15 14:50:52.880593133 +0100
+@@ -539,7 +539,13 @@
+     logf("ikernel: thread_suspend: no thread of port %#x", port);
+     return 4;  // KERN_INVALID_ARGUMENT
+   }
+-  if (th == g_tls_th) return 4;  // suspending oneself: nothing would resume it here
++  if (th == g_tls_th) {
++    // Suspending oneself, as XNU does it: the call succeeds and the thread stops on its way out
++    // of it (call_leave) until another resumes it. HIServices parks a marker thread this way
++    // after catching an exception, and ends the process if the call fails.
++    __atomic_fetch_add(&th->suspend_count, 1, __ATOMIC_SEQ_CST);
++    return 0;
++  }
+   if (__atomic_fetch_add(&th->suspend_count, 1, __ATOMIC_SEQ_CST) > 0) return 0;
+   for (int tries = 0; tries < 500; ++tries) {
+     if (load(&th->stopped)) return 0;

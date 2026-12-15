@@ -1,0 +1,98 @@
+diff --git a/docker/fetch-firmware.py b/docker/fetch-firmware.py
+index 4244a8b..863bbcd 100644
+--- a/docker/fetch-firmware.py
++++ b/docker/fetch-firmware.py
+@@ -43,6 +43,19 @@ DEVICES = {
+             "141-08453-168.dmg.aea": 5033164800,
+         },
+     },
++    "MacBookAir10,1": {
++        "name": "MacBook Air M1 (macOS 27.2.1 / 26B131)",
++        "url": (
++            "https://updates.cdn-apple.com/2026FallFCS/"
++            "c202a724-db7e-4d56-917b-110aa0226507/"
++            "UniversalMac_27.2.1_26B131_Restore.ipsw"
++        ),
++        "members": {
++            "Firmware/all_flash/DeviceTree.j313ap.im4p": 43125,
++            "141-12293-176.dmg.aea": 2415919104,
++            "141-12228-174.dmg.aea": 11274289152,
++        },
++    },
+ }
+ 
+ 
+diff --git a/kernel/isa_compat.cpp b/kernel/isa_compat.cpp
+index 3545e96..5cbba14 100644
+--- a/kernel/isa_compat.cpp
++++ b/kernel/isa_compat.cpp
+@@ -236,12 +236,68 @@ bool emulate(ucontext_t* uc) {
+   const uint32_t op = insn & 0xffffffe0u;
+   if (op == 0xd53be000u ||  // mrs xN, CNTFRQ_EL0
+       op == 0xd53be020u ||  // mrs xN, CNTPCT_EL0
+-      op == 0xd53be040u) {  // mrs xN, CNTVCT_EL0
++      op == 0xd53be040u ||  // mrs xN, CNTVCT_EL0
++      op == 0xd53be0a0u ||  // mrs xN, CNTPCTSS_EL0
++      op == 0xd53be0c0u) {  // mrs xN, CNTVCTSS_EL0
+     const unsigned rt = insn & 31;
+     if (rt != 31) m.regs[rt] = op == 0xd53be000u ? host_frequency() : host_counter();
+     m.pc += 4;
+     return true;
+   }
++  // SB -> NOP (fence already implied by signal roundtrip), MSR/MRS DIT -> NOP/0.
++  if (insn == 0xd50330ffu || (insn & 0xfffff0ffu) == 0xd503405fu || (insn & 0xffffffe0u) == 0xd51b42a0u) {
++    m.pc += 4;
++    return true;
++  }
++  if ((insn & 0xffffffe0u) == 0xd53b42a0u) {
++    const unsigned rt = insn & 31;
++    if (rt != 31) m.regs[rt] = 0;
++    m.pc += 4;
++    return true;
++  }
++  // ARMv8.2-SHA3 (EOR3, BCAX, RAX1, XAR) for Cortex-A76 hosts lacking FEAT_SHA3.
++  if ((insn & 0xff000000u) == 0xce000000u) {
++    if (auto* fp = fp_context(m)) {
++      const unsigned rd = insn & 31;
++      const unsigned rn = (insn >> 5) & 31;
++      const unsigned rm = (insn >> 16) & 31;
++      if ((insn & 0xffe08000u) == 0xce000000u) {
++        const unsigned ra = (insn >> 10) & 31;
++        fp->vregs[rd] = fp->vregs[rn] ^ fp->vregs[rm] ^ fp->vregs[ra];
++        m.pc += 4;
++        return true;
++      }
++      if ((insn & 0xffe08000u) == 0xce200000u) {
++        const unsigned ra = (insn >> 10) & 31;
++        fp->vregs[rd] = fp->vregs[rn] ^ (fp->vregs[rm] & ~fp->vregs[ra]);
++        m.pc += 4;
++        return true;
++      }
++      if ((insn & 0xffe0fc00u) == 0xce608c00u) {
++        uint64_t d[2], n[2], mv[2];
++        memcpy(n, &fp->vregs[rn], 16);
++        memcpy(mv, &fp->vregs[rm], 16);
++        d[0] = n[0] ^ ((mv[0] << 1) | (mv[0] >> 63));
++        d[1] = n[1] ^ ((mv[1] << 1) | (mv[1] >> 63));
++        memcpy(&fp->vregs[rd], d, 16);
++        m.pc += 4;
++        return true;
++      }
++      if ((insn & 0xffe00000u) == 0xce800000u) {
++        const unsigned imm6 = (insn >> 10) & 63;
++        uint64_t d[2], n[2], mv[2];
++        memcpy(n, &fp->vregs[rn], 16);
++        memcpy(mv, &fp->vregs[rm], 16);
++        for (int i = 0; i < 2; ++i) {
++          uint64_t x = n[i] ^ mv[i];
++          d[i] = imm6 ? ((x >> imm6) | (x << (64 - imm6))) : x;
++        }
++        memcpy(&fp->vregs[rd], d, 16);
++        m.pc += 4;
++        return true;
++      }
++    }
++  }
+   if (!g_jscvt && !g_address_pac && !g_generic_pac && !g_rcpc) return false;
+   if (g_jscvt && (insn & 0xfffffc00u) == 0x1e7e0000u)
+     return jscvt(m, insn);
