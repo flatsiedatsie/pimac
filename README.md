@@ -6,6 +6,9 @@ Booting **unmodified macOS 27.2.1 (`26B131`, `MacBookAir10,1`)** natively on a *
 
 > **pimac** is a modified copy of [yrlmz14/MacOS-on-Raspberry-Pi](https://github.com/yrlmz14/MacOS-on-Raspberry-Pi) by Okan Yorulmaz, with a Wi-Fi password, a default password and a private IP address replaced by placeholders. It adds an installer for iDroid v0.8, touchscreen support, typing and real mouse clicks in the browser viewer, a fix that lets Safari load pages, and a start page with Wi-Fi settings. Everything below "Original project" describes the original.
 
+Original Reddit thread:
+https://www.reddit.com/r/raspberry_pi/comments/1yjutu9/comment/19u5584574x6t
+
 ## Install it on your own Raspberry Pi 5
 
 **You need:**
